@@ -1,0 +1,51 @@
+# Default: `docker compose up --build` -> API on http://localhost:8000 (SQLite vector store).
+# pgvector: `docker compose --profile pgvector up --build` starts Postgres + pgvector and
+# points the app at it via config/pipeline.pgvector.yaml.
+
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - artifacts:/app/artifacts
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    profiles: ["pgvector"]
+    environment:
+      POSTGRES_USER: aidp
+      POSTGRES_PASSWORD: aidp
+      POSTGRES_DB: aidp
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aidp"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app-pgvector:
+    build: .
+    profiles: ["pgvector"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8001:8000"
+    command: >
+      sh -c "pipeline seed &&
+             pipeline run -c config/pipeline.pgvector.yaml &&
+             pipeline serve -c config/pipeline.pgvector.yaml --host 0.0.0.0 --port 8000"
+
+volumes:
+  artifacts:
+  pgdata:

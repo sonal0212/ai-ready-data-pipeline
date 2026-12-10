@@ -1,0 +1,48 @@
+# Declarative data-quality rules.
+#
+# severity:
+#   warning  - reported only, rows are kept
+#   error    - failing rows are moved to quarantine
+#   critical - failing rows are quarantined AND the run fails when the failure rate
+#              exceeds `max_failure_rate` (default 0.0)
+#
+# Rule types: not_null, unique, range, regex, accepted_values, referential, freshness, row_count
+
+datasets:
+  companies:
+    - { name: company_id_present, type: not_null, column: company_id, severity: critical }
+    - { name: company_id_unique, type: unique, columns: [company_id], severity: critical }
+    - { name: ticker_unique, type: unique, columns: [ticker], severity: error }
+    - { name: ticker_format, type: regex, column: ticker, pattern: '^[A-Z]{2,5}$', severity: error }
+    - { name: lei_format, type: regex, column: lei, pattern: '^[A-Z0-9]{18}[0-9]{2}$', severity: error }
+    - { name: isin_format, type: regex, column: isin, pattern: '^[A-Z]{2}[A-Z0-9]{9}[0-9]$', severity: error }
+    - name: sector_known
+      type: accepted_values
+      column: sector
+      values: [Communication Services, Consumer Discretionary, Consumer Staples, Energy, Financials,
+               Health Care, Industrials, Information Technology, Materials, Real Estate, Utilities]
+      severity: warning
+    - { name: enough_companies, type: row_count, min: 5, severity: critical }
+
+  prices:
+    - { name: resolved_to_master, type: referential, column: company_id, ref_dataset: companies, ref_column: company_id, severity: error }
+    - { name: close_present, type: not_null, column: close, severity: critical, max_failure_rate: 0.02 }
+    - { name: close_positive, type: range, column: close, min: 0.01, severity: error }
+    - { name: volume_non_negative, type: range, column: volume, min: 0, severity: error }
+    - { name: one_price_per_day, type: unique, columns: [company_id, date], severity: error }
+    - { name: prices_fresh, type: freshness, column: date, max_age_days: 7, severity: critical }
+
+  fundamentals:
+    - { name: resolved_to_master, type: referential, column: company_id, ref_dataset: companies, ref_column: company_id, severity: error }
+    - { name: quarter_valid, type: accepted_values, column: fiscal_quarter, values: [1, 2, 3, 4], severity: error }
+    - { name: revenue_non_negative, type: range, column: revenue, min: 0, severity: error }
+    - { name: eps_present, type: not_null, column: eps, severity: warning }
+    - { name: currency_iso, type: regex, column: currency, pattern: '^[A-Z]{3}$', severity: error }
+    - { name: one_row_per_period, type: unique, columns: [company_id, fiscal_year, fiscal_quarter], severity: error }
+
+  documents:
+    - { name: resolved_to_master, type: referential, column: company_id, ref_dataset: companies, ref_column: company_id, severity: error }
+    - { name: doc_type_known, type: accepted_values, column: doc_type, values: [earnings_call, annual_report, press_release], severity: error }
+    - { name: has_content, type: range, column: word_count, min: 20, severity: error }
+    - { name: dated, type: not_null, column: date, severity: warning }
+    - { name: no_duplicate_text, type: unique, columns: [content_hash], keep_first: true, severity: error }

@@ -1,0 +1,82 @@
+# Same as pipeline.yaml but with the Postgres/pgvector store (used by docker-compose --profile pgvector).
+# Pipeline configuration. Paths are resolved relative to the current working directory
+# unless absolute. Every key can be overridden from the CLI (see `pipeline run --help`).
+
+raw_dir: data/raw
+artifacts_dir: artifacts
+quality_rules: config/quality_rules.yaml
+
+# Datasets are processed in this order; `companies` is the entity master and must come first.
+datasets:
+  companies:
+    source: { path: companies.csv }
+    primary_key: [company_id]
+    columns:
+      company_id: { type: string, transform: upper }
+      ticker: { type: string, transform: upper, aliases: [symbol] }
+      name: { type: string, aliases: [company_name, legal_name] }
+      sector: { type: string }
+      country: { type: string, transform: upper }
+      lei: { type: string, transform: upper }
+      isin: { type: string, transform: upper }
+
+  prices:
+    source: { path: prices.parquet }
+    primary_key: [company_id, date]
+    resolve_entity: [ticker]
+    columns:
+      date: { type: date, aliases: [trade_date, as_of_date] }
+      ticker: { type: string, transform: upper, aliases: [symbol] }
+      open: { type: float, aliases: [open_price] }
+      high: { type: float }
+      low: { type: float }
+      close: { type: float, aliases: [close_price, last] }
+      volume: { type: int, aliases: [vol, shares_traded] }
+
+  fundamentals:
+    source: { path: fundamentals.xlsx, sheet: fundamentals }
+    primary_key: [company_id, fiscal_year, fiscal_quarter]
+    resolve_entity: [isin, company_name]
+    columns:
+      company_name: { type: string, aliases: [company] }
+      isin: { type: string, transform: upper }
+      fiscal_year: { type: int, aliases: [fy] }
+      fiscal_quarter: { type: int, aliases: [quarter, fiscal_qtr] }
+      revenue: { type: float, aliases: [revenue_usd_m, total_revenue] }
+      net_income: { type: float, aliases: [net_income_usd_m] }
+      eps: { type: float, aliases: [diluted_eps] }
+      currency: { type: string, transform: upper }
+
+  documents:
+    source: { path: documents, kind: documents, patterns: ["*.md", "*.txt", "*.pdf"] }
+    primary_key: [doc_id]
+    resolve_entity: [ticker, company_name]
+
+text_cleaning:
+  # Lines matching any of these regexes are removed before chunking (page furniture, boilerplate).
+  drop_line_patterns:
+    - '^\s*page \d+( of \d+)?\s*$'
+    - '^\s*confidential\s*[-–—]\s*for internal use only\s*$'
+    - '^\s*this document contains forward-looking statements.*$'
+
+chunking:
+  chunk_size: 120   # words per chunk (approximate tokens)
+  overlap: 30       # words carried over between consecutive chunks
+  min_words: 8      # drop trailing fragments shorter than this
+
+embedding:
+  provider: hashing   # hashing | sentence-transformers | openai
+  dim: 512
+  # model: all-MiniLM-L6-v2              # for sentence-transformers
+  # model: text-embedding-3-small        # for openai-compatible APIs
+  # base_url: https://api.openai.com/v1  # api key read from OPENAI_API_KEY
+
+vector_store:
+  provider: pgvector
+  path: artifacts/vectors.db
+  dsn: postgresql://aidp:aidp@postgres:5432/aidp
+
+llm:
+  provider: extractive   # extractive | openai
+  # model: gpt-4o-mini
+  # base_url: https://api.openai.com/v1
